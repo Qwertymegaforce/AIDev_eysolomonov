@@ -1,4 +1,6 @@
 import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -11,26 +13,39 @@ SYSTEM_PROMPT = (BASE_DIR / 'agents/main_agent/prompts/system_prompt.md').read_t
 COURSES_INSTRUCTIONS = (BASE_DIR / 'info/courses.md').read_text(encoding="utf-8")
 
 
-def check_refund_possibility(email: str, order_id: str):
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+@dataclass(frozen=True)
+class RefundRequest:
+    email: str
+    order_id: str
+    course_title: str
+    amount: int
 
-        order = conn.execute("""
-            SELECT
-                o.id AS order_id,
-                o.amount,
-                o.status AS order_status,
-                o.created_at,
-                o.progress_pct,
-                c.email,
-                co.title AS course_title,
-                co.start_date
-            FROM orders o
-            JOIN customers c ON c.id = o.customer_id
-            JOIN courses co ON co.id = o.course_id
-            WHERE o.id = ?
-                AND LOWER(c.email) = LOWER(?)
-        """, (order_id, email.strip())).fetchone()
+
+@dataclass
+class RefundConfirmation:
+    pending: RefundRequest | None = None
+
+
+def check_refund_possibility(
+    email: str, order_id: str, conn: sqlite3.Connection
+) -> dict:
+    conn.row_factory = sqlite3.Row
+    order = conn.execute("""
+        SELECT
+            o.id AS order_id,
+            o.amount,
+            o.status AS order_status,
+            o.created_at,
+            o.progress_pct,
+            c.email,
+            co.title AS course_title,
+            co.start_date
+        FROM orders o
+        JOIN customers c ON c.id = o.customer_id
+        JOIN courses co ON co.id = o.course_id
+        WHERE o.id = ?
+            AND LOWER(c.email) = LOWER(?)
+    """, (order_id, email.strip())).fetchone()
 
     if order is None:
         return {
@@ -90,7 +105,7 @@ def check_refund_possibility(email: str, order_id: str):
 
 
 def check_certificate_possibility(email: str, order_id: str) -> dict:
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.row_factory = sqlite3.Row
 
         order = conn.execute("""

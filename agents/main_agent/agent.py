@@ -6,7 +6,10 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from agents.main_agent.utils import SYSTEM_PROMPT, COURSES_INSTRUCTIONS
+from agents.main_agent.utils import (
+    SYSTEM_PROMPT,
+    RefundConfirmation,
+)
 
 
 API_KEY, BASE_URL, MODEL_NAME = load_model_env_details()
@@ -21,9 +24,6 @@ model = OpenAIChatModel(
 
 agent = Agent(
     model,
-    system_prompt=(
-        SYSTEM_PROMPT
-        + "\n\n# Инструкции по курсам\n"
-        + COURSES_INSTRUCTIONS
-    )
+    deps_type=RefundConfirmation,
+    system_prompt=SYSTEM_PROMPT,
 )

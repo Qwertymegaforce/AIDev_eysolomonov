@@ -1,9 +1,17 @@
+import re
 import sqlite3
+from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
+
+from pydantic_ai import RunContext
 
 from agents.main_agent.agent import agent
 from agents.main_agent.utils import (
-    DB_PATH, 
+    COURSES_INSTRUCTIONS,
+    DB_PATH,
+    RefundConfirmation,
+    RefundRequest,
     check_refund_possibility,
     check_certificate_possibility
 )
@@ -13,7 +21,7 @@ from agents.main_agent.utils import (
 def get_courses() -> list[dict]:
     """Получить информацию обо всех курсах магазина."""
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.row_factory = sqlite3.Row
 
         cursor = conn.execute("""
@@ -24,12 +32,42 @@ def get_courses() -> list[dict]:
         return [dict(row) for row in cursor.fetchall()]
 
 
+@agent.tool_plain
+def search_course_info(query: str) -> list[dict[str, str]]:
+    """Найти разделы о программе, требованиях и формате курсов по названию и ключевым словам."""
+    query = " ".join(query.casefold().split())
+    word_pattern = r"[^\W_]{3,}"
+    common_words = {
+        "для", "как", "курс", "курса", "курсе", "курсы", "какой", "какие",
+        "можно", "нужно", "про", "что", "это",
+    }
+    query_words = set(re.findall(word_pattern, query)) - common_words
+    if not query_words:
+        return []
+
+    matches = []
+    for section in re.split(r"^## ", COURSES_INSTRUCTIONS, flags=re.MULTILINE)[1:]:
+        title, _, content = section.partition("\n")
+        title = title.strip()
+        title_words = set(re.findall(word_pattern, title.casefold()))
+        content_words = set(re.findall(word_pattern, content.casefold()))
+        score = (
+            title.casefold() in query,
+            len(query_words & title_words),
+            len(query_words & content_words),
+        )
+        if any(score):
+            matches.append((score, {"title": title, "content": content.strip()}))
+
+    matches.sort(key=lambda match: match[0], reverse=True)
+    return [result for _, result in matches[:3]]
+
 
 @agent.tool_plain
 def get_customer_orders(email: str) -> list[dict]:
     """Найти все заказы покупателя по его email."""
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.row_factory = sqlite3.Row
 
         cursor = conn.execute("""
@@ -41,8 +79,7 @@ def get_customer_orders(email: str) -> list[dict]:
                 o.amount,
                 o.status,
                 o.created_at,
-                o.progress_pct,
-                o.comment
+                o.progress_pct
             FROM orders o
             JOIN customers c ON o.customer_id = c.id
             JOIN courses co ON o.course_id = co.id
@@ -56,47 +93,56 @@ def get_customer_orders(email: str) -> list[dict]:
 @agent.tool_plain
 def check_refund_eligibility(email: str, order_id: str) -> dict:
     """Проверить, имеет ли покупатель право на возврат заказа."""
-    result = check_refund_possibility(email, order_id)
-    return result
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        return check_refund_possibility(email, order_id, conn)
 
 
-@agent.tool_plain
-def execute_refund(email: str, order_id: str) -> dict:
-    """Оформить возврат заказа после подтверждения покупателя."""
+@agent.tool(sequential=True)
+def prepare_refund(ctx: RunContext[RefundConfirmation], email: str, order_id: str) -> dict:
+    """Подготовить возврат по просьбе покупателя. Подтверждение запросит интерфейс."""
+    if ctx.deps.pending is not None:
+        return {"message": "Сначала нужно подтвердить или отменить текущий возврат."}
 
-    eligibility = check_refund_possibility(email, order_id)
-
+    eligibility = check_refund_eligibility(email, order_id)
     if not eligibility["eligible"]:
-        return {
-            "success": False,
-            "message": eligibility["reason"]
-        }
+        return eligibility
 
+    ctx.deps.pending = RefundRequest(
+        email=email.strip(),
+        order_id=eligibility["order_id"],
+        course_title=eligibility["course_title"],
+        amount=eligibility["refund_amount"],
+    )
+    return {"message": "Возврат ожидает подтверждения покупателя в интерфейсе."}
+
+
+def execute_refund(request: RefundRequest) -> tuple[str, RefundRequest | None]:
+    """Оформить подтверждённый возврат или вернуть заявку с обновлёнными данными."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
 
-            cursor = conn.execute("""
-                SELECT o.id
-                FROM orders o
-                JOIN customers c ON c.id = o.customer_id
-                WHERE o.id = ?
-                  AND LOWER(c.email) = LOWER(?)
-                  AND o.status = 'paid'
-            """, (order_id, email.strip()))
+            eligibility = check_refund_possibility(request.email, request.order_id, conn)
+            if not eligibility["eligible"]:
+                return eligibility["reason"], None
 
-            if cursor.fetchone() is None:
-                return {
-                    "success": False,
-                    "message": "Заказ не найден или уже не оплачен."
-                }
+            current_request = replace(
+                request,
+                course_title=eligibility["course_title"],
+                amount=eligibility["refund_amount"],
+            )
+            if current_request != request:
+                return (
+                    "Данные возврата изменились. Подтвердите обновлённую заявку.",
+                    current_request,
+                )
 
             conn.execute("""
                 INSERT INTO refunds (order_id, amount, created_at, reason)
                 VALUES (?, ?, ?, ?)
             """, (
-                order_id,
-                eligibility["refund_amount"],
+                request.order_id,
+                request.amount,
                 datetime.now().isoformat(),
                 "Возврат по запросу покупателя"
             ))
@@ -105,20 +151,12 @@ def execute_refund(email: str, order_id: str) -> dict:
                 UPDATE orders
                 SET status = 'refunded'
                 WHERE id = ?
-            """, (order_id,))
+            """, (request.order_id,))
 
-        return {
-            "success": True,
-            "order_id": order_id,
-            "refund_amount": eligibility["refund_amount"],
-            "message": "Возврат оформлен. Деньги поступят на карту за 5–10 рабочих дней."
-        }
+        return "Возврат оформлен. Деньги поступят на карту за 5–10 рабочих дней.", None
 
     except sqlite3.IntegrityError:
-        return {
-            "success": False,
-            "message": "Возврат по этому заказу уже существует."
-        }
+        return "Возврат по этому заказу уже существует.", None
 
 
 @agent.tool_plain
@@ -148,7 +186,7 @@ def issue_certificate(email: str, order_id: str) -> dict:
         }
 
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
 
             eligibility = check_certificate_possibility(email, order_id)

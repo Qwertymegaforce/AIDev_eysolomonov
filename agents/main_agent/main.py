@@ -1,31 +1,68 @@
 import asyncio
 
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
 from agents.main_agent.agent import agent
-import agents.main_agent.tools
+from agents.main_agent.tools import execute_refund
+from agents.main_agent.utils import RefundConfirmation, RefundRequest
+
+
+def refund_question(request: RefundRequest) -> str:
+    amount = f"{request.amount:,}".replace(",", " ")
+    return (
+        f"Вернуть {amount} ₽ по заказу {request.order_id} "
+        f"на курс «{request.course_title}»? Введите «да» или «нет»."
+    )
+
 
 async def main():
     print("ИИ-агент запущен. Напиши 'exit' для выхода.\n")
 
     message_history = []
+    refund_confirmation = RefundConfirmation()
 
     while True:
         user_input = input("Вы: ").strip()
+        command = user_input.casefold()
 
-        if user_input.lower() == "exit":
+        if command == "exit":
             print("Завершение работы.")
             break
-
         if not user_input:
+            continue
+
+        pending_refund = refund_confirmation.pending
+        if pending_refund is not None:
+            if command not in {"да", "нет"}:
+                print(f"\nАгент: {refund_question(pending_refund)}\n")
+                continue
+
+            if command == "да":
+                message, refund_confirmation.pending = execute_refund(pending_refund)
+                if refund_confirmation.pending is not None:
+                    message += f"\n{refund_question(refund_confirmation.pending)}"
+            else:
+                refund_confirmation.pending = None
+                message = f"Возврат по заказу {pending_refund.order_id} отменён."
+
+            message_history.append(ModelRequest(parts=[UserPromptPart(content=user_input)]))
+            message_history.append(ModelResponse(parts=[TextPart(content=message)]))
+            print(f"\nАгент: {message}\n")
             continue
 
         result = await agent.run(
             user_input,
-            message_history=message_history
+            message_history=message_history,
+            deps=refund_confirmation,
         )
-
         message_history = result.all_messages()
+        if refund_confirmation.pending is not None:
+            message = refund_question(refund_confirmation.pending)
+            message_history.append(ModelResponse(parts=[TextPart(content=message)]))
+        else:
+            message = result.output
 
-        print(f"\nАгент: {result.output}\n")
+        print(f"\nАгент: {message}\n")
 
 
 if __name__ == "__main__":

@@ -1,1 +1,1 @@
-# Пустое описание
+# Выполнил Соломонов ЕЮ, 2 курс, МНАД, eysolomonov@edu.hse.ru, @esolomonov
