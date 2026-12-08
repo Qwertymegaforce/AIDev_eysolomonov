@@ -1,19 +1,18 @@
 import re
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 from pydantic_ai import ModelRetry, RunContext
 
+from agents import order_service
 from agents.main_agent.agent import agent
 from agents.main_agent.utils import (
     COURSES_INSTRUCTIONS,
     DB_PATH,
     RefundConfirmation,
     RefundRequest,
-    check_refund_possibility,
     check_certificate_possibility
 )
 
@@ -95,97 +94,24 @@ def search_course_info(query: str) -> list[dict[str, str]]:
 @agent.tool_plain
 def get_customer_orders(email: str) -> list[dict]:
     """Найти все заказы покупателя по его email."""
-
-    with closing(sqlite3.connect(DB_PATH)) as conn:
-        conn.row_factory = sqlite3.Row
-
-        cursor = conn.execute("""
-            SELECT
-                o.id AS order_id,
-                c.name AS customer_name,
-                c.email,
-                co.title AS course_title,
-                o.amount,
-                o.status,
-                o.created_at,
-                o.progress_pct
-            FROM orders o
-            JOIN customers c ON o.customer_id = c.id
-            JOIN courses co ON o.course_id = co.id
-            WHERE LOWER(c.email) = LOWER(?)
-            ORDER BY o.created_at DESC
-        """, (email.strip(),))
-
-        return [dict(row) for row in cursor.fetchall()]
+    return order_service.get_customer_orders(DB_PATH, email)
 
 
 @agent.tool_plain
 def check_refund_eligibility(email: str, order_id: str) -> dict:
     """Проверить, имеет ли покупатель право на возврат заказа."""
-    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-        return check_refund_possibility(email, order_id, conn)
+    return order_service.check_refund_eligibility(DB_PATH, email, order_id)
 
 
 @agent.tool(sequential=True)
 def prepare_refund(ctx: RunContext[RefundConfirmation], email: str, order_id: str) -> dict:
     """Подготовить возврат по просьбе покупателя. Подтверждение запросит интерфейс."""
-    if ctx.deps.pending is not None:
-        return {"message": "Сначала нужно подтвердить или отменить текущий возврат."}
-
-    eligibility = check_refund_eligibility(email, order_id)
-    if not eligibility["eligible"]:
-        return eligibility
-
-    ctx.deps.pending = RefundRequest(
-        email=email.strip(),
-        order_id=eligibility["order_id"],
-        course_title=eligibility["course_title"],
-        amount=eligibility["refund_amount"],
-    )
-    return {"message": "Возврат ожидает подтверждения покупателя в интерфейсе."}
+    return order_service.prepare_refund(DB_PATH, ctx.deps, email, order_id)
 
 
 def execute_refund(request: RefundRequest) -> tuple[str, RefundRequest | None]:
     """Оформить подтверждённый возврат или вернуть заявку с обновлёнными данными."""
-    try:
-        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-
-            eligibility = check_refund_possibility(request.email, request.order_id, conn)
-            if not eligibility["eligible"]:
-                return eligibility["reason"], None
-
-            current_request = replace(
-                request,
-                course_title=eligibility["course_title"],
-                amount=eligibility["refund_amount"],
-            )
-            if current_request != request:
-                return (
-                    "Данные возврата изменились. Подтвердите обновлённую заявку.",
-                    current_request,
-                )
-
-            conn.execute("""
-                INSERT INTO refunds (order_id, amount, created_at, reason)
-                VALUES (?, ?, ?, ?)
-            """, (
-                request.order_id,
-                request.amount,
-                datetime.now().isoformat(),
-                "Возврат по запросу покупателя"
-            ))
-
-            conn.execute("""
-                UPDATE orders
-                SET status = 'refunded'
-                WHERE id = ?
-            """, (request.order_id,))
-
-        return "Возврат оформлен. Деньги поступят на карту за 5–10 рабочих дней.", None
-
-    except sqlite3.IntegrityError:
-        return "Возврат по этому заказу уже существует.", None
+    return order_service.execute_refund(DB_PATH, request)
 
 
 @agent.tool_plain
