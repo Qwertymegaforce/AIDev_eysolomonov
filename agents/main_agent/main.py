@@ -1,10 +1,15 @@
 import asyncio
 
+from pydantic_ai import UsageLimits
+from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from agents.main_agent.agent import agent
 from agents.main_agent.tools import execute_refund
 from agents.main_agent.utils import RefundConfirmation, RefundRequest
+
+
+TURN_TOKEN_LIMIT = 10_000
 
 
 def refund_question(request: RefundRequest) -> str:
@@ -15,7 +20,7 @@ def refund_question(request: RefundRequest) -> str:
     )
 
 
-async def main():
+async def main(token_limit: int = TURN_TOKEN_LIMIT):
     print("ИИ-агент запущен. Напиши 'exit' для выхода.\n")
 
     message_history = []
@@ -50,11 +55,18 @@ async def main():
             print(f"\nАгент: {message}\n")
             continue
 
-        result = await agent.run(
-            user_input,
-            message_history=message_history,
-            deps=refund_confirmation,
-        )
+        try:
+            result = await agent.run(
+                user_input,
+                message_history=message_history,
+                deps=refund_confirmation,
+                usage_limits=UsageLimits(total_tokens_limit=token_limit),
+            )
+        except UsageLimitExceeded:
+            refund_confirmation.pending = None
+            print("\nАгент: Извините, не удалось завершить ответ: достигнут лимит токенов.\n")
+            continue
+
         message_history = result.all_messages()
         if refund_confirmation.pending is not None:
             message = refund_question(refund_confirmation.pending)

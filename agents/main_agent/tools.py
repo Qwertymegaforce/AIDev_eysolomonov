@@ -3,8 +3,9 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
-from pydantic_ai import RunContext
+from pydantic_ai import ModelRetry, RunContext
 
 from agents.main_agent.agent import agent
 from agents.main_agent.utils import (
@@ -15,6 +16,17 @@ from agents.main_agent.utils import (
     check_refund_possibility,
     check_certificate_possibility
 )
+
+
+@agent.tool_plain
+def load_skill(name: str) -> str:
+    """Загрузить инструкции навыка. Доступный навык: refunds."""
+    if name != "refunds":
+        return "Неизвестный навык. Доступен refunds."
+
+    return (Path(__file__).with_name("skills") / "refunds" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
 
 
 @agent.tool_plain
@@ -30,6 +42,23 @@ def get_courses() -> list[dict]:
         """)
 
         return [dict(row) for row in cursor.fetchall()]
+
+
+@agent.tool(retries=1)
+def verify_course_price(ctx: RunContext[RefundConfirmation], course_id: int, price: int) -> dict:
+    """Сверить цену из черновика ответа с ценой курса в каталоге."""
+    course = next((course for course in get_courses() if course["id"] == course_id), None)
+    if course is None:
+        feedback = "Курс с таким номером не найден. Уточни номер курса через get_courses."
+    elif price != course["price"]:
+        feedback = f"Цена курса «{course['title']}» в каталоге: {course['price']} ₽. Исправь её и повтори проверку."
+    else:
+        return {"verified": True, "title": course["title"], "price": course["price"]}
+
+    if ctx.retry == 0:
+        raise ModelRetry(feedback)
+
+    return {"verified": False, "message": "Не удалось подтвердить цену курса."}
 
 
 @agent.tool_plain
