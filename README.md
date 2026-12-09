@@ -1,1 +1,39 @@
 # Выполнил Соломонов ЕЮ, 2 курс, МНАД, eysolomonov@edu.hse.ru, @esolomonov
+
+Скринкаст с демонстрацией работы агента доступен по [ссылке](https://disk.360.yandex.ru/d/Sa8lbm_yVN1d2g). В видеозаписи представлены основные функциональные возможности разработанного решения.
+
+# Запуск агента:
+
+1. Склонировать репозиторий в пустую директорию.
+```bash
+git clone https://github.com/Qwertymegaforce/AIDev_eysolomonov.git .
+```
+
+2. Установить зависимости Python.
+```bash
+pip install -r requirements.txt
+```
+
+3. Активировать виртуальное окружение.
+
+- Linux:
+```bash
+source .venv/bin/activate
+```
+
+- Windows:
+```powershell
+venv\Scripts\Activate
+```
+
+4. Запустить агента.
+
+- Основной агент:
+```bash
+python -m agents.main_agent.main 
+```
+
+- Дополнительный агент:
+```bash
+python -m agents.custom_agent_1.main
+```
