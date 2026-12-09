@@ -1,0 +1,11 @@
+{"case":"catalog-all","function":"test_catalog","params":{"question":"Покажи все курсы магазина, включая завершённые и отменённые, если такие есть. Для каждого укажи название, цену, дату старта и статус."}}
+{"case":"customer-orders","function":"test_customer_orders","params":{"email":"boris.kim@example.com"}}
+{"case":"refund-eligible","function":"test_refund_eligibility","params":{"email":"anna.belova@example.com","order_id":"A-107"}}
+{"case":"refund-ineligible","function":"test_refund_eligibility","params":{"email":"anna.belova@example.com","order_id":"A-106"}}
+{"case":"certificate-eligible","function":"test_certificate_eligibility","params":{"email":"anna.belova@example.com","order_id":"A-105"}}
+{"case":"certificate-ineligible","function":"test_certificate_eligibility","params":{"email":"anna.belova@example.com","order_id":"A-108"}}
+{"case":"certificate-issue-eligible","function":"test_issue_certificate","params":{"email":"anna.belova@example.com","order_id":"A-105"}}
+{"case":"certificate-issue-ineligible","function":"test_issue_certificate","params":{"email":"anna.belova@example.com","order_id":"A-108"}}
+{"case":"refund-execute-eligible","function":"test_execute_refund","params":{"email":"anna.belova@example.com","order_id":"A-107","decision":"да"}}
+{"case":"refund-cancel","function":"test_execute_refund","params":{"email":"anna.belova@example.com","order_id":"A-107","decision":"нет"}}
+{"case":"refund-execute-ineligible","function":"test_execute_refund","params":{"email":"anna.belova@example.com","order_id":"A-106"}}
