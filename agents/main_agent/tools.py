@@ -1,19 +1,15 @@
 import re
-import sqlite3
-from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 
 from pydantic_ai import ModelRetry, RunContext
 
-from agents import order_service
+from agents import certificate_service, course_service, order_service
 from agents.main_agent.agent import agent
 from agents.main_agent.utils import (
     COURSES_INSTRUCTIONS,
     DB_PATH,
     RefundConfirmation,
     RefundRequest,
-    check_certificate_possibility
 )
 
 
@@ -31,16 +27,7 @@ def load_skill(name: str) -> str:
 @agent.tool_plain
 def get_courses() -> list[dict]:
     """Получить информацию обо всех курсах магазина."""
-
-    with closing(sqlite3.connect(DB_PATH)) as conn:
-        conn.row_factory = sqlite3.Row
-
-        cursor = conn.execute("""
-            SELECT id, title, price, start_date, status
-            FROM courses
-        """)
-
-        return [dict(row) for row in cursor.fetchall()]
+    return course_service.get_courses(DB_PATH)
 
 
 @agent.tool(retries=1)
@@ -117,64 +104,10 @@ def execute_refund(request: RefundRequest) -> tuple[str, RefundRequest | None]:
 @agent.tool_plain
 def check_certificate_eligibility(email: str, order_id: str) -> dict:
     """Проверить возможность получения сертификата по заказу."""
-    result = check_certificate_possibility(email, order_id)
-    return result
+    return certificate_service.check_certificate_eligibility(DB_PATH, email, order_id)
 
 
 @agent.tool_plain
 def issue_certificate(email: str, order_id: str) -> dict:
     """Выдать сертификат покупателю, если выполнены условия."""
-
-    eligibility = check_certificate_possibility(email, order_id)
-
-    if not eligibility["eligible"]:
-        return {
-            "success": False,
-            "message": eligibility["message"]
-        }
-
-    if eligibility.get("already_issued"):
-        return {
-            "success": False,
-            "message": "Сертификат уже выдан.",
-            "issued_at": eligibility.get("issued_at")
-        }
-
-    try:
-        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-
-            eligibility = check_certificate_possibility(email, order_id)
-
-            if not eligibility["eligible"]:
-                return {
-                    "success": False,
-                    "message": eligibility["message"]
-                }
-
-            if eligibility.get("already_issued"):
-                return {
-                    "success": False,
-                    "message": "Сертификат уже выдан.",
-                    "issued_at": eligibility.get("issued_at")
-                }
-
-            created_at = datetime.now().isoformat(timespec="seconds")
-
-            conn.execute("""
-                INSERT INTO certificates (order_id, created_at, status)
-                VALUES (?, ?, 'issued')
-            """, (order_id, created_at))
-
-        return {
-            "success": True,
-            "order_id": order_id,
-            "issued_at": created_at,
-            "message": "Сертификат успешно выдан. Он придет на email в течение 2-5 часов."
-        }
-
-    except sqlite3.IntegrityError:
-        return {
-            "success": False,
-            "message": "Сертификат по этому заказу уже существует."
-        }
+    return certificate_service.issue_certificate(DB_PATH, email, order_id)
