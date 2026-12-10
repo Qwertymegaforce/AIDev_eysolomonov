@@ -9,12 +9,11 @@
 git clone https://github.com/Qwertymegaforce/AIDev_eysolomonov.git .
 ```
 
-2. Установить зависимости Python.
-```bash
-pip install -r requirements.txt
-```
+2. Создать и активировать виртуальное окружение.
 
-3. Активировать виртуальное окружение.
+```bash
+python -m venv venv
+```
 
 - Linux:
 ```bash
@@ -24,6 +23,11 @@ source .venv/bin/activate
 - Windows:
 ```powershell
 venv\Scripts\Activate
+```
+
+3. Установить зависимости Python.
+```bash
+pip install -r requirements.txt
 ```
 
 4. Запустить агента.
